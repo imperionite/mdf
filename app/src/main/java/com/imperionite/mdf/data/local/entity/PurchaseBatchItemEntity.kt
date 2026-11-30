@@ -1,9 +1,11 @@
 package com.imperionite.mdf.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.util.UUID
 
 @Entity(
     tableName = "purchase_batch_items",
@@ -23,12 +25,17 @@ import androidx.room.PrimaryKey
     ],
     indices = [
         Index("purchaseBatchId"),
-        Index("prescriptionMedicineId")
+        Index("prescriptionMedicineId"),
+        Index(value = ["syncId"], unique = true)
     ]
 )
 data class PurchaseBatchItemEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
+
+    @ColumnInfo(defaultValue = "''")
+    val syncId: String = UUID.randomUUID().toString(),
+
     val purchaseBatchId: Long,
     val prescriptionMedicineId: Long,
     val purchasedQuantity: Double,

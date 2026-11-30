@@ -7,8 +7,11 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.imperionite.mdf.data.local.AppDatabase
 import com.imperionite.mdf.data.local.entity.PrescriptionEntity
 import com.imperionite.mdf.data.local.entity.PrescriptionMedicineEntity
+import com.imperionite.mdf.data.local.entity.PendingSyncOperation
 import com.imperionite.mdf.data.model.PrescriptionMedicineDraft
 import com.imperionite.mdf.data.repository.PrescriptionRepository
+import com.imperionite.mdf.data.repository.PurchaseRepository
+import com.imperionite.mdf.data.repository.PurchaseItemDraft
 import com.imperionite.mdf.data.seeding.DemoDataSeeder
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -18,6 +21,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.UUID
 
 @RunWith(AndroidJUnit4::class)
 class ProjectRegressionTest {
@@ -49,6 +53,8 @@ class ProjectRegressionTest {
         assertEquals(6, countRows("purchase_batches"))
         assertEquals(12, countRows("purchase_batch_items"))
         assertEquals(2, database.demoSeedMetadataDao().count())
+        // Demonstration fixtures are intentionally not queued for cloud upload.
+        assertEquals(0, database.pendingSyncOperationDao().countPending())
 
         val partial = prescriptions.first { it.prescription.physicianName == "Dr. Maria Santos" }
         val completed = prescriptions.first { it.prescription.physicianName == "Dr. Antonio Reyes" }
@@ -74,6 +80,171 @@ class ProjectRegressionTest {
         }
     }
 
+
+    @Test
+    fun addingPrescriptionCreatesOneOutboxOperationWithStableAggregateIdentity(): Unit {
+        runBlocking {
+            val repository = PrescriptionRepository(
+                database = database,
+                prescriptionDao = database.prescriptionDao(),
+                medicineDao = database.prescriptionMedicineDao()
+            )
+
+            val prescriptionId = repository.addPrescriptionWithMedicines(
+                physicianName = "Dr. Test",
+                prescriptionDate = "2026-11-24",
+                medicines = listOf(
+                    PrescriptionMedicineDraft(
+                        id = null,
+                        medicineName = "Test medicine",
+                        prescribedQuantity = 10.0,
+                        unit = "tablet",
+                        dosage = "1 tablet",
+                        dosageRegimen = "Once daily",
+                        unitPriceCentavos = 100
+                    )
+                )
+            )
+
+            val prescription = database.prescriptionDao().getById(prescriptionId)!!
+            val operations = database.pendingSyncOperationDao().getPendingOperations()
+
+            assertEquals(1, operations.size)
+            assertEquals(
+                PendingSyncOperation.AGGREGATE_PRESCRIPTION,
+                operations.single().aggregateType
+            )
+            assertEquals(prescription.syncId, operations.single().aggregateSyncId)
+            assertEquals(PendingSyncOperation.UPSERT, operations.single().operationType)
+
+            UUID.fromString(operations.single().operationId)
+            UUID.fromString(prescription.syncId)
+        }
+    }
+
+    @Test
+    fun editingPrescriptionPreservesStableIdentityOfRetainedMedicineRows() = runBlocking {
+        val repository = PrescriptionRepository(
+            database = database,
+            prescriptionDao = database.prescriptionDao(),
+            medicineDao = database.prescriptionMedicineDao()
+        )
+        val prescriptionId = repository.addPrescriptionWithMedicines(
+            physicianName = "Dr. Test",
+            prescriptionDate = "2026-11-24",
+            medicines = listOf(
+                PrescriptionMedicineDraft(
+                    medicineName = "Test medicine",
+                    prescribedQuantity = 10.0,
+                    unit = "tablet",
+                    dosage = "1 tablet",
+                    dosageRegimen = "Once daily",
+                    unitPriceCentavos = 100
+                )
+            )
+        )
+        val before = database.prescriptionMedicineDao()
+            .getByPrescriptionId(prescriptionId).single()
+
+        repository.updatePrescriptionWithMedicines(
+            prescriptionId = prescriptionId,
+            physicianName = "Dr. Test Updated",
+            prescriptionDate = "2026-11-24",
+            notes = "Updated notes",
+            attachmentUri = null,
+            medicines = listOf(
+                PrescriptionMedicineDraft(
+                    id = before.id,
+                    medicineName = before.medicineName,
+                    prescribedQuantity = before.prescribedQuantity,
+                    unit = before.unit,
+                    dosage = before.dosage,
+                    dosageRegimen = before.dosageRegimen,
+                    unitPriceCentavos = before.unitPriceCentavos
+                )
+            )
+        )
+
+        val after = database.prescriptionMedicineDao()
+            .getByPrescriptionId(prescriptionId).single()
+        assertEquals(before.id, after.id)
+        assertEquals(before.syncId, after.syncId)
+    }
+
+    @Test
+    fun purchaseBatchCreateAndDeleteAreRecordedAsOrderedAggregateOperations() = runBlocking {
+        val prescriptionRepository = PrescriptionRepository(
+            database = database,
+            prescriptionDao = database.prescriptionDao(),
+            medicineDao = database.prescriptionMedicineDao()
+        )
+        val prescriptionId = prescriptionRepository.addPrescriptionWithMedicines(
+            physicianName = "Dr. Test",
+            prescriptionDate = "2026-11-24",
+            medicines = listOf(
+                PrescriptionMedicineDraft(
+                    medicineName = "Test medicine",
+                    prescribedQuantity = 10.0,
+                    unit = "tablet",
+                    dosage = "1 tablet",
+                    dosageRegimen = "Once daily",
+                    unitPriceCentavos = 100
+                )
+            )
+        )
+        val medicineId = database.prescriptionMedicineDao()
+            .getByPrescriptionId(prescriptionId).single().id
+        val purchaseRepository = PurchaseRepository(
+            database = database,
+            prescriptionDao = database.prescriptionDao(),
+            prescriptionMedicineDao = database.prescriptionMedicineDao(),
+            purchaseBatchDao = database.purchaseBatchDao(),
+            purchaseBatchItemDao = database.purchaseBatchItemDao()
+        )
+
+        val batchId = purchaseRepository.savePurchaseBatch(
+            prescriptionId = prescriptionId,
+            purchaseDate = "2026-11-24",
+            notes = "Test purchase",
+            items = listOf(PurchaseItemDraft(medicineId, 2.0, 100))
+        )
+        val batch = database.purchaseBatchDao().getWithItems(batchId)!!.batch
+        purchaseRepository.deletePurchaseBatch(batchId)
+
+        val operations = database.pendingSyncOperationDao().getPendingOperations()
+        assertEquals(3, operations.size)
+        assertEquals(PendingSyncOperation.AGGREGATE_PRESCRIPTION, operations[0].aggregateType)
+        assertEquals(PendingSyncOperation.AGGREGATE_PURCHASE_BATCH, operations[1].aggregateType)
+        assertEquals(PendingSyncOperation.UPSERT, operations[1].operationType)
+        assertEquals(batch.syncId, operations[1].aggregateSyncId)
+        assertEquals(PendingSyncOperation.DELETE, operations[2].operationType)
+        assertEquals(batch.syncId, operations[2].aggregateSyncId)
+        assertEquals(operations.sortedBy { it.id }.map { it.id }, operations.map { it.id })
+    }
+
+    @Test
+    fun failedPrescriptionMutationDoesNotLeaveAnOutboxOperation() = runBlocking {
+        val repository = PrescriptionRepository(
+            database = database,
+            prescriptionDao = database.prescriptionDao(),
+            medicineDao = database.prescriptionMedicineDao()
+        )
+
+        var failed = false
+        try {
+            repository.addPrescriptionWithMedicines(
+                physicianName = "Dr. Test",
+                prescriptionDate = "2026-11-24",
+                medicines = emptyList()
+            )
+        } catch (_: IllegalArgumentException) {
+            failed = true
+        }
+
+        assertEquals(true, failed)
+        assertEquals(0, database.pendingSyncOperationDao().countPending())
+        assertEquals(0, database.prescriptionDao().countAll())
+    }
 
     @Test
     fun existingUnseededUserDatabaseIsNotPopulatedWithDemoRecords() = runBlocking {
