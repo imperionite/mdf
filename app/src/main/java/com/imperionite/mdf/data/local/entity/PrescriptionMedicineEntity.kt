@@ -1,9 +1,11 @@
 package com.imperionite.mdf.data.local.entity
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import java.util.UUID
 
 @Entity(
     tableName = "prescription_medicines",
@@ -15,11 +17,17 @@ import androidx.room.PrimaryKey
             onDelete = ForeignKey.CASCADE
         )
     ],
-    indices = [Index(value = ["prescriptionId"])]
+    indices = [
+        Index(value = ["prescriptionId"]),
+        Index(value = ["syncId"], unique = true)
+    ]
 )
 data class PrescriptionMedicineEntity(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
+
+    @ColumnInfo(defaultValue = "''")
+    val syncId: String = UUID.randomUUID().toString(),
 
     val prescriptionId: Long,
 

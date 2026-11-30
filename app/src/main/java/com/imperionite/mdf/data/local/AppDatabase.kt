@@ -9,11 +9,13 @@ import com.imperionite.mdf.data.local.dao.PrescriptionDao
 import com.imperionite.mdf.data.local.dao.PrescriptionMedicineDao
 import com.imperionite.mdf.data.local.dao.PurchaseBatchDao
 import com.imperionite.mdf.data.local.dao.PurchaseBatchItemDao
+import com.imperionite.mdf.data.local.dao.PendingSyncOperationDao
 import com.imperionite.mdf.data.local.entity.DemoSeedMetadata
 import com.imperionite.mdf.data.local.entity.PrescriptionEntity
 import com.imperionite.mdf.data.local.entity.PrescriptionMedicineEntity
 import com.imperionite.mdf.data.local.entity.PurchaseBatchEntity
 import com.imperionite.mdf.data.local.entity.PurchaseBatchItemEntity
+import com.imperionite.mdf.data.local.entity.PendingSyncOperation
 
 @Database(
     entities = [
@@ -21,9 +23,10 @@ import com.imperionite.mdf.data.local.entity.PurchaseBatchItemEntity
         PrescriptionMedicineEntity::class,
         PurchaseBatchEntity::class,
         PurchaseBatchItemEntity::class,
-        DemoSeedMetadata::class
+        DemoSeedMetadata::class,
+        PendingSyncOperation::class
     ],
-    version = 5,
+    version = 6,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -37,6 +40,8 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun purchaseBatchItemDao(): PurchaseBatchItemDao
 
     abstract fun demoSeedMetadataDao(): DemoSeedMetadataDao
+
+    abstract fun pendingSyncOperationDao(): PendingSyncOperationDao
 
     companion object {
 
@@ -202,6 +207,69 @@ abstract class AppDatabase : RoomDatabase() {
                         seedKey TEXT NOT NULL PRIMARY KEY,
                         seededAtEpochMillis INTEGER NOT NULL
                     )
+                    """.trimIndent()
+                )
+            }
+        }
+
+        /** Adds stable cloud identities and a transactional synchronization outbox. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                val tables = listOf(
+                    "prescriptions",
+                    "prescription_medicines",
+                    "purchase_batches",
+                    "purchase_batch_items"
+                )
+
+                tables.forEach { table ->
+                    db.execSQL(
+                        "ALTER TABLE `$table` ADD COLUMN `syncId` TEXT NOT NULL DEFAULT ''"
+                    )
+                    // Generate a distinct RFC-4122-shaped UUID for every existing row.
+                    db.execSQL(
+                        """
+                        UPDATE `$table`
+                        SET `syncId` = lower(
+                            hex(randomblob(4)) || '-' ||
+                            hex(randomblob(2)) || '-4' ||
+                            substr(hex(randomblob(2)), 2) || '-a' ||
+                            substr(hex(randomblob(2)), 2) || '-' ||
+                            hex(randomblob(6))
+                        )
+                        """.trimIndent()
+                    )
+                    db.execSQL(
+                        "CREATE UNIQUE INDEX IF NOT EXISTS `index_${table}_syncId` " +
+                            "ON `$table` (`syncId`)"
+                    )
+                }
+
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `pending_sync_operations` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `operationId` TEXT NOT NULL,
+                        `aggregateType` TEXT NOT NULL,
+                        `aggregateSyncId` TEXT NOT NULL,
+                        `operationType` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `retryCount` INTEGER NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS
+                    `index_pending_sync_operations_operationId`
+                    ON `pending_sync_operations` (`operationId`)
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS
+                    `index_pending_sync_operations_aggregateType_aggregateSyncId`
+                    ON `pending_sync_operations` (`aggregateType`, `aggregateSyncId`)
                     """.trimIndent()
                 )
             }

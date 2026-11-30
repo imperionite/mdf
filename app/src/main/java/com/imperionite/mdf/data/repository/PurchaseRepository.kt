@@ -7,6 +7,7 @@ import com.imperionite.mdf.data.local.dao.PrescriptionMedicineDao
 import com.imperionite.mdf.data.local.dao.PurchaseBatchDao
 import com.imperionite.mdf.data.local.dao.PurchaseBatchItemDao
 import com.imperionite.mdf.data.local.entity.PurchaseBatchEntity
+import com.imperionite.mdf.data.local.entity.PendingSyncOperation
 import com.imperionite.mdf.data.local.entity.PurchaseBatchItemEntity
 import com.imperionite.mdf.data.local.entity.PurchaseBatchWithItems
 import com.imperionite.mdf.data.local.entity.PrescriptionWithMedicines
@@ -68,23 +69,28 @@ class PurchaseRepository(
                 excludedBatch = null
             )
 
-            purchaseBatchDao.insert(
-                PurchaseBatchEntity(
-                    prescriptionId = prescriptionId,
-                    purchaseDate = purchaseDate,
-                    notes = notes.trim()
-                )
-            ).also { batchId ->
+            val newBatch = PurchaseBatchEntity(
+                prescriptionId = prescriptionId,
+                purchaseDate = purchaseDate,
+                notes = notes.trim()
+            )
+            purchaseBatchDao.insert(newBatch).also { batchId ->
                 purchaseBatchItemDao.insertAll(
                     items.map { item ->
                         PurchaseBatchItemEntity(
                             purchaseBatchId = batchId,
-                            prescriptionMedicineId =
-                                item.prescriptionMedicineId,
+                            prescriptionMedicineId = item.prescriptionMedicineId,
                             purchasedQuantity = item.purchasedQuantity,
                             unitPriceCentavos = item.unitPriceCentavos
                         )
                     }
+                )
+                database.pendingSyncOperationDao().insert(
+                    PendingSyncOperation(
+                        aggregateType = PendingSyncOperation.AGGREGATE_PURCHASE_BATCH,
+                        aggregateSyncId = newBatch.syncId,
+                        operationType = PendingSyncOperation.UPSERT
+                    )
                 )
             }
         }
@@ -123,18 +129,36 @@ class PurchaseRepository(
                 items.map { item ->
                     PurchaseBatchItemEntity(
                         purchaseBatchId = batchId,
-                        prescriptionMedicineId =
-                            item.prescriptionMedicineId,
+                        prescriptionMedicineId = item.prescriptionMedicineId,
                         purchasedQuantity = item.purchasedQuantity,
                         unitPriceCentavos = item.unitPriceCentavos
                     )
                 }
+            )
+
+            database.pendingSyncOperationDao().insert(
+                PendingSyncOperation(
+                    aggregateType = PendingSyncOperation.AGGREGATE_PURCHASE_BATCH,
+                    aggregateSyncId = existing.batch.syncId,
+                    operationType = PendingSyncOperation.UPSERT
+                )
             )
         }
     }
 
     suspend fun deletePurchaseBatch(batchId: Long) {
         database.withTransaction {
+            val existing = purchaseBatchDao.getWithItems(batchId)
+                ?: return@withTransaction
+
+            // Keep the cloud deletion identity before removing the local aggregate.
+            database.pendingSyncOperationDao().insert(
+                PendingSyncOperation(
+                    aggregateType = PendingSyncOperation.AGGREGATE_PURCHASE_BATCH,
+                    aggregateSyncId = existing.batch.syncId,
+                    operationType = PendingSyncOperation.DELETE
+                )
+            )
 
             // Deletion is allowed for any batch belonging to this prescription.
             // Explicitly remove items first to respect foreign-key constraints.

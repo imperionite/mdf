@@ -5,6 +5,7 @@ import com.imperionite.mdf.data.local.AppDatabase
 import com.imperionite.mdf.data.local.dao.PrescriptionDao
 import com.imperionite.mdf.data.local.dao.PrescriptionMedicineDao
 import com.imperionite.mdf.data.local.entity.PrescriptionEntity
+import com.imperionite.mdf.data.local.entity.PendingSyncOperation
 import com.imperionite.mdf.data.local.entity.PrescriptionMedicineEntity
 import com.imperionite.mdf.data.local.entity.PrescriptionWithMedicines
 import com.imperionite.mdf.data.model.PrescriptionMedicineDraft
@@ -29,20 +30,26 @@ class PrescriptionRepository(
         validatePrescription(physicianName, medicines)
 
         return database.withTransaction {
-            val prescriptionId = prescriptionDao.insert(
-                PrescriptionEntity(
-                    physicianName = physicianName.trim(),
-                    prescriptionDate = prescriptionDate,
-                    notes = notes.trim(),
-                    attachmentUri = attachmentUri
-                )
+            val newPrescription = PrescriptionEntity(
+                physicianName = physicianName.trim(),
+                prescriptionDate = prescriptionDate,
+                notes = notes.trim(),
+                attachmentUri = attachmentUri
             )
+            val prescriptionId = prescriptionDao.insert(newPrescription)
 
             val medicineEntities = medicines.map { medicine ->
                 medicine.toEntity(prescriptionId)
             }
 
             medicineDao.insertAll(medicineEntities)
+            database.pendingSyncOperationDao().insert(
+                PendingSyncOperation(
+                    aggregateType = PendingSyncOperation.AGGREGATE_PRESCRIPTION,
+                    aggregateSyncId = newPrescription.syncId,
+                    operationType = PendingSyncOperation.UPSERT
+                )
+            )
             prescriptionId
         }
     }
@@ -111,7 +118,10 @@ class PrescriptionRepository(
 
                     retainedIds.add(draftId)
                     medicineDao.update(
-                        draft.toEntity(prescriptionId).copy(id = existingMedicine.id)
+                        draft.toEntity(prescriptionId).copy(
+                            id = existingMedicine.id,
+                            syncId = existingMedicine.syncId
+                        )
                     )
                 } else {
                     medicineDao.insert(draft.toEntity(prescriptionId))
@@ -127,11 +137,30 @@ class PrescriptionRepository(
                     }
                     medicineDao.delete(medicine)
                 }
+
+            database.pendingSyncOperationDao().insert(
+                PendingSyncOperation(
+                    aggregateType = PendingSyncOperation.AGGREGATE_PRESCRIPTION,
+                    aggregateSyncId = existingPrescription.syncId,
+                    operationType = PendingSyncOperation.UPSERT
+                )
+            )
         }
     }
 
     suspend fun deletePrescription(prescription: PrescriptionEntity) {
-        prescriptionDao.delete(prescription)
+        database.withTransaction {
+            // Persist the tombstone operation before the local cascade removes
+            // the prescription and its dependent records.
+            database.pendingSyncOperationDao().insert(
+                PendingSyncOperation(
+                    aggregateType = PendingSyncOperation.AGGREGATE_PRESCRIPTION,
+                    aggregateSyncId = prescription.syncId,
+                    operationType = PendingSyncOperation.DELETE
+                )
+            )
+            prescriptionDao.delete(prescription)
+        }
     }
 
     private companion object {
