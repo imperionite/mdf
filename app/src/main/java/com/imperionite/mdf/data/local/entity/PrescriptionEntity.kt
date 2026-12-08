@@ -8,7 +8,10 @@ import java.util.UUID
 
 @Entity(
     tableName = "prescriptions",
-    indices = [Index(value = ["syncId"], unique = true)]
+    indices = [
+        Index(value = ["syncId"], unique = true),
+        Index(value = ["ownerAccountId", "isDemoData"])
+    ]
 )
 data class PrescriptionEntity(
     @PrimaryKey(autoGenerate = true)
@@ -17,6 +20,14 @@ data class PrescriptionEntity(
     // Stable identity shared by this record across installations/devices.
     @ColumnInfo(defaultValue = "''")
     val syncId: String = UUID.randomUUID().toString(),
+
+    /** Local account partition; replaced by the authenticated account UUID after sign-in. */
+    @ColumnInfo(defaultValue = "'local'")
+    val ownerAccountId: String = "local",
+
+    /** Bundled evaluation data must never be uploaded. */
+    @ColumnInfo(defaultValue = "0")
+    val isDemoData: Boolean = false,
 
     val physicianName: String,
 

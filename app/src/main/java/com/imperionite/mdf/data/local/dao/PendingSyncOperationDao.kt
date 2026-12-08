@@ -24,6 +24,12 @@ interface PendingSyncOperationDao {
     @Query("SELECT COUNT(*) FROM pending_sync_operations")
     fun observePendingCount(): Flow<Int>
 
+    @Query("SELECT COUNT(*) FROM pending_sync_operations WHERE ownerAccountId = :accountId")
+    fun observePendingCountForAccount(accountId: String): Flow<Int>
+
+    @Query("SELECT * FROM pending_sync_operations WHERE ownerAccountId = :accountId ORDER BY id ASC")
+    suspend fun getPendingOperationsForAccount(accountId: String): List<PendingSyncOperation>
+
     @Query("SELECT COUNT(*) FROM pending_sync_operations")
     suspend fun countPending(): Int
 

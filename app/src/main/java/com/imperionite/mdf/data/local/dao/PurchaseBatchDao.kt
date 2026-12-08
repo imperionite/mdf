@@ -48,4 +48,8 @@ interface PurchaseBatchDao {
     @Transaction
     @Query("SELECT * FROM purchase_batches WHERE id = :batchId")
     suspend fun getWithItems(batchId: Long): PurchaseBatchWithItems?
+
+    @Transaction
+    @Query("SELECT purchase_batches.* FROM purchase_batches INNER JOIN prescriptions ON prescriptions.id = purchase_batches.prescriptionId WHERE purchase_batches.id = :batchId AND prescriptions.ownerAccountId = :accountId")
+    suspend fun getWithItemsForAccount(batchId: Long, accountId: String): PurchaseBatchWithItems?
 }

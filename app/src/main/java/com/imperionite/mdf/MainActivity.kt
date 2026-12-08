@@ -7,6 +7,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -30,6 +35,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
@@ -38,20 +44,13 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
-
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.ui.draw.rotate
-
 import com.imperionite.mdf.data.local.DatabaseProvider
 import com.imperionite.mdf.data.local.entity.PrescriptionWithMedicines
 import com.imperionite.mdf.data.repository.PrescriptionRepository
-import com.imperionite.mdf.data.repository.PurchaseRepository
 import com.imperionite.mdf.data.repository.PurchaseItemDraft
+import com.imperionite.mdf.data.repository.PurchaseRepository
 import com.imperionite.mdf.data.seeding.DemoDataSeeder
+import com.imperionite.mdf.data.session.AccountSessionManager
 import com.imperionite.mdf.ui.prescriptions.BatchPurchasingScreen
 import com.imperionite.mdf.ui.prescriptions.CreatePrescriptionScreen
 import com.imperionite.mdf.ui.prescriptions.PrescriptionDetailsScreen
@@ -75,11 +74,14 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
 
         val database = DatabaseProvider.getDatabase(applicationContext)
+        val accountSessionManager = AccountSessionManager(applicationContext)
+        val activeAccountId = accountSessionManager.activeAccountId.value
 
         val prescriptionRepository = PrescriptionRepository(
             database = database,
             prescriptionDao = database.prescriptionDao(),
-            medicineDao = database.prescriptionMedicineDao()
+            medicineDao = database.prescriptionMedicineDao(),
+            accountId = activeAccountId
         )
 
         val prescriptionFactory =
@@ -90,7 +92,8 @@ class MainActivity : ComponentActivity() {
             prescriptionDao = database.prescriptionDao(),
             prescriptionMedicineDao = database.prescriptionMedicineDao(),
             purchaseBatchDao = database.purchaseBatchDao(),
-            purchaseBatchItemDao = database.purchaseBatchItemDao()
+            purchaseBatchItemDao = database.purchaseBatchItemDao(),
+            accountId = activeAccountId
         )
 
         val detailsFactory =

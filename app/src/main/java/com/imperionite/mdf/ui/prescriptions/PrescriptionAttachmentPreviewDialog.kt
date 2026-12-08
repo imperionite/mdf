@@ -42,12 +42,12 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.core.graphics.createBitmap
+import androidx.core.net.toUri
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.max
 import androidx.compose.runtime.Composable as Composable1
-import androidx.core.net.toUri
-import androidx.core.graphics.createBitmap
 
 private data class AttachmentPreviewResult(
     val bitmap: Bitmap?,
@@ -120,7 +120,9 @@ fun PrescriptionAttachmentPreviewDialog(
             when {
                 isLoading -> {
                     Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                         contentAlignment = Alignment.Center
                     ) {
                         CircularProgressIndicator()
@@ -194,7 +196,9 @@ fun PrescriptionAttachmentPreviewDialog(
 
                 else -> {
                     Box(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -278,7 +282,10 @@ private fun loadPdfFirstPage(
             // Render larger than the original preview to improve readability
             // when users zoom in. The bitmap is still limited to page one.
             val scale = 3
-            createBitmap(max(1, page.width * scale), max(1, page.height * scale)).also { pageBitmap ->
+            createBitmap(
+                max(1, page.width * scale),
+                max(1, page.height * scale)
+            ).also { pageBitmap ->
                 page.render(
                     pageBitmap,
                     null,

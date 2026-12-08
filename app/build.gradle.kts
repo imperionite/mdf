@@ -8,6 +8,9 @@ ksp {
     arg("room.schemaLocation", "$projectDir/schemas")
 }
 
+val mdfApiBaseUrl = providers.gradleProperty("MDF_API_BASE_URL")
+    .getOrElse("https://mdf-api.example.invalid/")
+
 android {
     namespace = "com.imperionite.mdf"
     compileSdk {
@@ -20,6 +23,7 @@ android {
         targetSdk = 37
         versionCode = 1
         versionName = "1.0"
+        buildConfigField("String", "MDF_API_BASE_URL", "\"$mdfApiBaseUrl\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -37,6 +41,7 @@ android {
     }
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 }
 
@@ -62,4 +67,7 @@ dependencies {
     ksp(libs.androidx.room.compiler)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.navigation.compose)
+    implementation(libs.retrofit)
+    implementation(libs.retrofit.converter.gson)
+    implementation(libs.okhttp)
 }

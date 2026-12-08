@@ -6,11 +6,11 @@ import com.imperionite.mdf.data.local.dao.PrescriptionDao
 import com.imperionite.mdf.data.local.dao.PrescriptionMedicineDao
 import com.imperionite.mdf.data.local.dao.PurchaseBatchDao
 import com.imperionite.mdf.data.local.dao.PurchaseBatchItemDao
-import com.imperionite.mdf.data.local.entity.PurchaseBatchEntity
 import com.imperionite.mdf.data.local.entity.PendingSyncOperation
+import com.imperionite.mdf.data.local.entity.PrescriptionWithMedicines
+import com.imperionite.mdf.data.local.entity.PurchaseBatchEntity
 import com.imperionite.mdf.data.local.entity.PurchaseBatchItemEntity
 import com.imperionite.mdf.data.local.entity.PurchaseBatchWithItems
-import com.imperionite.mdf.data.local.entity.PrescriptionWithMedicines
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.combine
 import java.time.LocalDate
@@ -26,14 +26,15 @@ class PurchaseRepository(
     private val prescriptionDao: PrescriptionDao,
     private val prescriptionMedicineDao: PrescriptionMedicineDao,
     private val purchaseBatchDao: PurchaseBatchDao,
-    private val purchaseBatchItemDao: PurchaseBatchItemDao
+    private val purchaseBatchItemDao: PurchaseBatchItemDao,
+    private val accountId: String = "local"
 ) {
 
     fun observePrescriptionDetails(
         prescriptionId: Long
     ): Flow<PrescriptionDetails?> {
         return combine(
-            prescriptionDao.observeById(prescriptionId),
+            prescriptionDao.observeByIdForAccount(prescriptionId, accountId),
             purchaseBatchItemDao.observePurchasedQuantities(prescriptionId),
             purchaseBatchDao.observeByPrescription(prescriptionId)
         ) { prescription, quantities, batches ->
@@ -60,7 +61,7 @@ class PurchaseRepository(
         validatePurchaseInput(purchaseDate, items)
 
         return database.withTransaction {
-            val prescription = prescriptionDao.getById(prescriptionId)
+            val prescription = prescriptionDao.getByIdForAccount(prescriptionId, accountId)
                 ?: throw IllegalArgumentException("Prescription not found.")
 
             validateQuantities(
@@ -85,13 +86,16 @@ class PurchaseRepository(
                         )
                     }
                 )
-                database.pendingSyncOperationDao().insert(
-                    PendingSyncOperation(
-                        aggregateType = PendingSyncOperation.AGGREGATE_PURCHASE_BATCH,
-                        aggregateSyncId = newBatch.syncId,
-                        operationType = PendingSyncOperation.UPSERT
+                if (!prescription.isDemoData) {
+                    database.pendingSyncOperationDao().insert(
+                        PendingSyncOperation(
+                            ownerAccountId = accountId,
+                            aggregateType = PendingSyncOperation.AGGREGATE_PURCHASE_BATCH,
+                            aggregateSyncId = newBatch.syncId,
+                            operationType = PendingSyncOperation.UPSERT
+                        )
                     )
-                )
+                }
             }
         }
     }
@@ -105,7 +109,7 @@ class PurchaseRepository(
         validatePurchaseInput(purchaseDate, items)
 
         database.withTransaction {
-            val existing = purchaseBatchDao.getWithItems(batchId)
+            val existing = purchaseBatchDao.getWithItemsForAccount(batchId, accountId)
                 ?: throw IllegalArgumentException("Purchase batch not found.")
 
             requireLatestBatch(existing.batch.prescriptionId, batchId)
@@ -136,29 +140,41 @@ class PurchaseRepository(
                 }
             )
 
-            database.pendingSyncOperationDao().insert(
-                PendingSyncOperation(
-                    aggregateType = PendingSyncOperation.AGGREGATE_PURCHASE_BATCH,
-                    aggregateSyncId = existing.batch.syncId,
-                    operationType = PendingSyncOperation.UPSERT
+            val parentPrescription = prescriptionDao.getByIdForAccount(
+                existing.batch.prescriptionId, accountId
+            ) ?: throw IllegalArgumentException("Prescription not found.")
+            if (!parentPrescription.isDemoData) {
+                database.pendingSyncOperationDao().insert(
+                    PendingSyncOperation(
+                        ownerAccountId = accountId,
+                        aggregateType = PendingSyncOperation.AGGREGATE_PURCHASE_BATCH,
+                        aggregateSyncId = existing.batch.syncId,
+                        operationType = PendingSyncOperation.UPSERT
+                    )
                 )
-            )
+            }
         }
     }
 
     suspend fun deletePurchaseBatch(batchId: Long) {
         database.withTransaction {
-            val existing = purchaseBatchDao.getWithItems(batchId)
+            val existing = purchaseBatchDao.getWithItemsForAccount(batchId, accountId)
                 ?: return@withTransaction
 
-            // Keep the cloud deletion identity before removing the local aggregate.
-            database.pendingSyncOperationDao().insert(
-                PendingSyncOperation(
-                    aggregateType = PendingSyncOperation.AGGREGATE_PURCHASE_BATCH,
-                    aggregateSyncId = existing.batch.syncId,
-                    operationType = PendingSyncOperation.DELETE
+            // Demo fixtures are local-only and never create cloud tombstones.
+            val parentPrescription = prescriptionDao.getByIdForAccount(
+                existing.batch.prescriptionId, accountId
+            ) ?: return@withTransaction
+            if (!parentPrescription.isDemoData) {
+                database.pendingSyncOperationDao().insert(
+                    PendingSyncOperation(
+                        ownerAccountId = accountId,
+                        aggregateType = PendingSyncOperation.AGGREGATE_PURCHASE_BATCH,
+                        aggregateSyncId = existing.batch.syncId,
+                        operationType = PendingSyncOperation.DELETE
+                    )
                 )
-            )
+            }
 
             // Deletion is allowed for any batch belonging to this prescription.
             // Explicitly remove items first to respect foreign-key constraints.

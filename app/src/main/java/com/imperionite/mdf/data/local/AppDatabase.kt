@@ -5,17 +5,17 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.imperionite.mdf.data.local.dao.DemoSeedMetadataDao
+import com.imperionite.mdf.data.local.dao.PendingSyncOperationDao
 import com.imperionite.mdf.data.local.dao.PrescriptionDao
 import com.imperionite.mdf.data.local.dao.PrescriptionMedicineDao
 import com.imperionite.mdf.data.local.dao.PurchaseBatchDao
 import com.imperionite.mdf.data.local.dao.PurchaseBatchItemDao
-import com.imperionite.mdf.data.local.dao.PendingSyncOperationDao
 import com.imperionite.mdf.data.local.entity.DemoSeedMetadata
+import com.imperionite.mdf.data.local.entity.PendingSyncOperation
 import com.imperionite.mdf.data.local.entity.PrescriptionEntity
 import com.imperionite.mdf.data.local.entity.PrescriptionMedicineEntity
 import com.imperionite.mdf.data.local.entity.PurchaseBatchEntity
 import com.imperionite.mdf.data.local.entity.PurchaseBatchItemEntity
-import com.imperionite.mdf.data.local.entity.PendingSyncOperation
 
 @Database(
     entities = [
@@ -26,7 +26,7 @@ import com.imperionite.mdf.data.local.entity.PendingSyncOperation
         DemoSeedMetadata::class,
         PendingSyncOperation::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -241,7 +241,7 @@ abstract class AppDatabase : RoomDatabase() {
                     )
                     db.execSQL(
                         "CREATE UNIQUE INDEX IF NOT EXISTS `index_${table}_syncId` " +
-                            "ON `$table` (`syncId`)"
+                                "ON `$table` (`syncId`)"
                     )
                 }
 
@@ -274,5 +274,30 @@ abstract class AppDatabase : RoomDatabase() {
                 )
             }
         }
+
+        /** Adds account partitioning while preserving all existing local records. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `ownerAccountId` TEXT NOT NULL DEFAULT 'local'")
+                db.execSQL("ALTER TABLE `prescriptions` ADD COLUMN `isDemoData` INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE `pending_sync_operations` ADD COLUMN `ownerAccountId` TEXT NOT NULL DEFAULT 'local'")
+
+                // Identify only the bundled fixtures by their explicit marker text.
+                db.execSQL(
+                    "UPDATE `prescriptions` SET `isDemoData` = 1 " +
+                            "WHERE `notes` LIKE 'Fictional evaluation scenario:%'"
+                )
+
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_prescriptions_ownerAccountId_isDemoData` " +
+                            "ON `prescriptions` (`ownerAccountId`, `isDemoData`)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_pending_sync_operations_ownerAccountId_id` " +
+                            "ON `pending_sync_operations` (`ownerAccountId`, `id`)"
+                )
+            }
+        }
+
     }
 }

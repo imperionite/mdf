@@ -1,4 +1,3 @@
-
 package com.imperionite.mdf.data.seeding
 
 import androidx.room.withTransaction
@@ -63,6 +62,7 @@ class DemoDataSeeder(private val database: AppDatabase) {
         val prescriptionId = prescriptionDao.insert(
             PrescriptionEntity(
                 physicianName = "Dr. Maria Santos",
+                isDemoData = true,
                 prescriptionDate = "2026-10-01",
                 notes = "Fictional evaluation scenario: multiple partial purchases.",
                 attachmentUri = null
@@ -173,6 +173,7 @@ class DemoDataSeeder(private val database: AppDatabase) {
         val prescriptionId = prescriptionDao.insert(
             PrescriptionEntity(
                 physicianName = "Dr. Antonio Reyes",
+                isDemoData = true,
                 prescriptionDate = "2026-10-05",
                 notes = "Fictional evaluation scenario: prescription fully purchased in batches.",
                 attachmentUri = null
