@@ -26,6 +26,13 @@ interface PrescriptionDao {
     @Query("SELECT * FROM prescriptions WHERE id = :id")
     suspend fun getById(id: Long): PrescriptionEntity?
 
+    @Query("SELECT * FROM prescriptions WHERE id = :id AND ownerAccountId = :accountId")
+    suspend fun getByIdForAccount(id: Long, accountId: String): PrescriptionEntity?
+
+    @Transaction
+    @Query("SELECT * FROM prescriptions WHERE ownerAccountId = :accountId ORDER BY prescriptionDate DESC, id DESC")
+    fun observeForAccount(accountId: String): Flow<List<PrescriptionWithMedicines>>
+
     @Query("SELECT COUNT(*) FROM prescriptions")
     suspend fun countAll(): Int
 
@@ -41,4 +48,8 @@ interface PrescriptionDao {
     @Transaction
     @Query("SELECT * FROM prescriptions WHERE id = :id")
     fun observeById(id: Long): Flow<PrescriptionWithMedicines?>
+
+    @Transaction
+    @Query("SELECT * FROM prescriptions WHERE id = :id AND ownerAccountId = :accountId")
+    fun observeByIdForAccount(id: Long, accountId: String): Flow<PrescriptionWithMedicines?>
 }

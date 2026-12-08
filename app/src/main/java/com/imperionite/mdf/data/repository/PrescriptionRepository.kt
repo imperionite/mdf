@@ -4,8 +4,8 @@ import androidx.room.withTransaction
 import com.imperionite.mdf.data.local.AppDatabase
 import com.imperionite.mdf.data.local.dao.PrescriptionDao
 import com.imperionite.mdf.data.local.dao.PrescriptionMedicineDao
-import com.imperionite.mdf.data.local.entity.PrescriptionEntity
 import com.imperionite.mdf.data.local.entity.PendingSyncOperation
+import com.imperionite.mdf.data.local.entity.PrescriptionEntity
 import com.imperionite.mdf.data.local.entity.PrescriptionMedicineEntity
 import com.imperionite.mdf.data.local.entity.PrescriptionWithMedicines
 import com.imperionite.mdf.data.model.PrescriptionMedicineDraft
@@ -14,11 +14,12 @@ import kotlinx.coroutines.flow.Flow
 class PrescriptionRepository(
     private val database: AppDatabase,
     private val prescriptionDao: PrescriptionDao,
-    private val medicineDao: PrescriptionMedicineDao
+    private val medicineDao: PrescriptionMedicineDao,
+    private val accountId: String = "local"
 ) {
 
     fun observePrescriptions(): Flow<List<PrescriptionWithMedicines>> =
-        prescriptionDao.observeAll()
+        prescriptionDao.observeForAccount(accountId)
 
     suspend fun addPrescriptionWithMedicines(
         physicianName: String,
@@ -34,7 +35,8 @@ class PrescriptionRepository(
                 physicianName = physicianName.trim(),
                 prescriptionDate = prescriptionDate,
                 notes = notes.trim(),
-                attachmentUri = attachmentUri
+                attachmentUri = attachmentUri,
+                ownerAccountId = accountId
             )
             val prescriptionId = prescriptionDao.insert(newPrescription)
 
@@ -45,6 +47,7 @@ class PrescriptionRepository(
             medicineDao.insertAll(medicineEntities)
             database.pendingSyncOperationDao().insert(
                 PendingSyncOperation(
+                    ownerAccountId = accountId,
                     aggregateType = PendingSyncOperation.AGGREGATE_PRESCRIPTION,
                     aggregateSyncId = newPrescription.syncId,
                     operationType = PendingSyncOperation.UPSERT
@@ -65,7 +68,7 @@ class PrescriptionRepository(
         validatePrescription(physicianName, medicines)
 
         database.withTransaction {
-            val existingPrescription = prescriptionDao.getById(prescriptionId)
+            val existingPrescription = prescriptionDao.getByIdForAccount(prescriptionId, accountId)
                 ?: throw IllegalArgumentException("Prescription not found.")
 
             val existingMedicines =
@@ -138,27 +141,36 @@ class PrescriptionRepository(
                     medicineDao.delete(medicine)
                 }
 
-            database.pendingSyncOperationDao().insert(
-                PendingSyncOperation(
-                    aggregateType = PendingSyncOperation.AGGREGATE_PRESCRIPTION,
-                    aggregateSyncId = existingPrescription.syncId,
-                    operationType = PendingSyncOperation.UPSERT
+            if (!existingPrescription.isDemoData) {
+                database.pendingSyncOperationDao().insert(
+                    PendingSyncOperation(
+                        ownerAccountId = accountId,
+                        aggregateType = PendingSyncOperation.AGGREGATE_PRESCRIPTION,
+                        aggregateSyncId = existingPrescription.syncId,
+                        operationType = PendingSyncOperation.UPSERT
+                    )
                 )
-            )
+            }
         }
     }
 
     suspend fun deletePrescription(prescription: PrescriptionEntity) {
         database.withTransaction {
+            require(prescription.ownerAccountId == accountId) {
+                "This prescription does not belong to the active account."
+            }
             // Persist the tombstone operation before the local cascade removes
             // the prescription and its dependent records.
-            database.pendingSyncOperationDao().insert(
-                PendingSyncOperation(
-                    aggregateType = PendingSyncOperation.AGGREGATE_PRESCRIPTION,
-                    aggregateSyncId = prescription.syncId,
-                    operationType = PendingSyncOperation.DELETE
+            if (!prescription.isDemoData) {
+                database.pendingSyncOperationDao().insert(
+                    PendingSyncOperation(
+                        ownerAccountId = accountId,
+                        aggregateType = PendingSyncOperation.AGGREGATE_PRESCRIPTION,
+                        aggregateSyncId = prescription.syncId,
+                        operationType = PendingSyncOperation.DELETE
+                    )
                 )
-            )
+            }
             prescriptionDao.delete(prescription)
         }
     }

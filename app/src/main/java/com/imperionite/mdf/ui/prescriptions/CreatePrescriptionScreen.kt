@@ -8,8 +8,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -161,7 +161,8 @@ fun CreatePrescriptionScreen(
                     .movePointRight(2)
                     .longValueExact()
             } catch (_: Exception) {
-                formError = "Enter a valid unit price with up to two decimal places for medicine #$row."
+                formError =
+                    "Enter a valid unit price with up to two decimal places for medicine #$row."
                 return null
             }
 

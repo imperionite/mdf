@@ -2,16 +2,16 @@ package com.imperionite.mdf
 
 import android.content.Context
 import androidx.room.Room
-import androidx.test.platform.app.InstrumentationRegistry
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
 import com.imperionite.mdf.data.local.AppDatabase
+import com.imperionite.mdf.data.local.entity.PendingSyncOperation
 import com.imperionite.mdf.data.local.entity.PrescriptionEntity
 import com.imperionite.mdf.data.local.entity.PrescriptionMedicineEntity
-import com.imperionite.mdf.data.local.entity.PendingSyncOperation
 import com.imperionite.mdf.data.model.PrescriptionMedicineDraft
 import com.imperionite.mdf.data.repository.PrescriptionRepository
-import com.imperionite.mdf.data.repository.PurchaseRepository
 import com.imperionite.mdf.data.repository.PurchaseItemDraft
+import com.imperionite.mdf.data.repository.PurchaseRepository
 import com.imperionite.mdf.data.seeding.DemoDataSeeder
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
@@ -49,6 +49,7 @@ class ProjectRegressionTest {
 
         val prescriptions = database.prescriptionDao().observeAll().first()
         assertEquals(2, prescriptions.size)
+        assertEquals(true, prescriptions.all { it.prescription.isDemoData })
         assertEquals(7, countRows("prescription_medicines"))
         assertEquals(6, countRows("purchase_batches"))
         assertEquals(12, countRows("purchase_batch_items"))
@@ -119,6 +120,64 @@ class ProjectRegressionTest {
 
             UUID.fromString(operations.single().operationId)
             UUID.fromString(prescription.syncId)
+        }
+    }
+
+    @Test
+    fun accountPartitionsKeepPrescriptionsAndOutboxOperationsSeparate(): Unit {
+        runBlocking {
+            val accountA = PrescriptionRepository(
+                database,
+                database.prescriptionDao(),
+                database.prescriptionMedicineDao(),
+                "account-a"
+            )
+            val accountB = PrescriptionRepository(
+                database,
+                database.prescriptionDao(),
+                database.prescriptionMedicineDao(),
+                "account-b"
+            )
+
+            accountA.addPrescriptionWithMedicines(
+                physicianName = "Dr. Account A",
+                prescriptionDate = "2026-11-24",
+                medicines = listOf(
+                    PrescriptionMedicineDraft(
+                        medicineName = "Medicine A", prescribedQuantity = 5.0,
+                        unit = "tablet", dosage = "1 tablet",
+                        dosageRegimen = "Once daily", unitPriceCentavos = 100
+                    )
+                )
+            )
+            accountB.addPrescriptionWithMedicines(
+                physicianName = "Dr. Account B",
+                prescriptionDate = "2026-11-24",
+                medicines = listOf(
+                    PrescriptionMedicineDraft(
+                        medicineName = "Medicine B", prescribedQuantity = 5.0,
+                        unit = "tablet", dosage = "1 tablet",
+                        dosageRegimen = "Once daily", unitPriceCentavos = 100
+                    )
+                )
+            )
+
+            assertEquals(
+                "Dr. Account A",
+                accountA.observePrescriptions().first().single().prescription.physicianName
+            )
+            assertEquals(
+                "Dr. Account B",
+                accountB.observePrescriptions().first().single().prescription.physicianName
+            )
+            assertEquals(
+                1,
+                database.pendingSyncOperationDao().getPendingOperationsForAccount("account-a").size
+            )
+            assertEquals(
+                1,
+                database.pendingSyncOperationDao().getPendingOperationsForAccount("account-b").size
+            )
         }
     }
 

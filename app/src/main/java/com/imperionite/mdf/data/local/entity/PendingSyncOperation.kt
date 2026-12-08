@@ -13,13 +13,17 @@ import java.util.UUID
     tableName = "pending_sync_operations",
     indices = [
         Index(value = ["operationId"], unique = true),
-        Index(value = ["aggregateType", "aggregateSyncId"])
+        Index(value = ["aggregateType", "aggregateSyncId"]),
+        Index(value = ["ownerAccountId", "id"])
     ]
 )
 data class PendingSyncOperation(
     @PrimaryKey(autoGenerate = true)
     val id: Long = 0,
     val operationId: String = UUID.randomUUID().toString(),
+    /** Account whose credentials are required to submit this operation. */
+    @androidx.room.ColumnInfo(defaultValue = "'local'")
+    val ownerAccountId: String = "local",
     val aggregateType: String,
     val aggregateSyncId: String,
     val operationType: String,
